@@ -1,0 +1,107 @@
+# Wi-Fi Scanner for macOS
+
+![Preview of the app window (mockup with sample data)](docs/preview.png)
+
+A small native macOS app (plus a command-line mode) that scans every Wi-Fi access point in range and shows, for each one:
+
+| Field | What it means |
+|---|---|
+| SSID | Network name (`(hidden)` for networks that don't broadcast it) |
+| BSSID | MAC address of the individual access point / radio |
+| Signal (RSSI) | Received signal strength in dBm, plus a 0–100 % quality score |
+| Noise | Background noise on that channel in dBm (when the driver reports it) |
+| SNR | Signal-to-noise ratio in dB (higher is better; 25 dB+ is good) |
+| Channel / Band / Width | e.g. channel 36, 5 GHz, 80 MHz |
+| Security | Open, WEP, WPA/WPA2/WPA3 Personal or Enterprise |
+| Country, beacon interval | Shown in the detail panel |
+
+The app refreshes automatically (every 3, 5, 10 or 30 s), marks the network you're connected to, lets you sort by any column, filter by band or by name, and shows a live signal-strength graph for whichever access point you select. The header shows your current connection: signal, noise, SNR, transmit rate, channel and Wi-Fi generation (Wi-Fi 4/5/6/7).
+
+It uses Apple's **CoreWLAN** framework. The old `airport -s` command that most online guides use was removed in macOS 14.4, so this doesn't depend on it.
+
+## Requirements
+
+- macOS 13 (Ventura) or later, Apple silicon or Intel
+- Xcode **or** just the Xcode Command Line Tools. If you don't have either, run:
+
+  ```sh
+  xcode-select --install
+  ```
+
+## Build and run
+
+```sh
+cd wifi-scanner
+bash build.sh
+open build/WiFiScanner.app
+```
+
+On first launch macOS asks **"Wi-Fi Scanner would like to use your current location"**. Click **Allow**. This is required: since macOS 14 (Sonoma), Apple hides network names and BSSIDs from any app without Location Services permission. The app never reads or stores your actual location.
+
+If you clicked "Don't Allow", or no prompt appeared, open **System Settings → Privacy & Security → Location Services**, make sure Location Services is on, and switch on **WiFiScanner**. The orange banner in the app has a button that takes you there. Without permission the app still works, but names show as `(hidden)` and BSSIDs as `—`.
+
+Optionally drag `build/WiFiScanner.app` into your Applications folder.
+
+## Command-line mode
+
+The build also creates `build/wifiscan`, a wrapper that runs the same binary in terminal mode:
+
+```sh
+./build/wifiscan                 # one scan, printed as a table
+./build/wifiscan --watch 2       # live table, rescans every 2 s (Ctrl-C to stop)
+./build/wifiscan --json          # JSON, for scripts
+./build/wifiscan --csv           # CSV
+./build/wifiscan --csv --watch 5 >> log.csv   # log signal levels over time
+```
+
+Example output:
+
+```
+Connected: HomeNet  -48 dBm  noise -92 dBm  tx 866 Mbps  ch 36 5 GHz 80 MHz  802.11ax (Wi-Fi 6)
+14 access points found at 4:41:07 PM
+
+  SSID                         BSSID                 RSSI  QUAL    NOISE   SNR   CH BAND    WIDTH   SECURITY
+- ---------------------------- ----------------- -------- ----- -------- ----- ---- ------- ------- --------------------
+* HomeNet                      a4:2b:b0:12:34:56  -48 dBm  100%  -92 dBm    44   36 5 GHz   80 MHz  WPA2/WPA3 Personal
+  HomeNet                      a4:2b:b0:12:34:55  -51 dBm   98%  -95 dBm    44    6 2.4 GHz 20 MHz  WPA2/WPA3 Personal
+  ...
+```
+
+Run the CLI through the wrapper (or the binary inside `WiFiScanner.app/Contents/MacOS/`), not a copy of the binary somewhere else, so macOS applies the app's Location permission to it. The easiest way to grant that permission is to open the app once and click Allow; the CLI then shows names too. To use `wifiscan` from anywhere, symlink it:
+
+```sh
+sudo ln -sf "$PWD/build/wifiscan" /usr/local/bin/wifiscan
+```
+
+## Reading the numbers
+
+| RSSI | Quality | Rating |
+|---|---|---|
+| -50 dBm or better | 100 % | Excellent |
+| -50 to -60 | 80–100 % | Good |
+| -60 to -70 | 60–80 % | Fair, fine for browsing/streaming |
+| -70 to -80 | 40–60 % | Weak, expect slowdowns |
+| below -80 | < 40 % | Very weak / unreliable |
+
+Quality % is the common approximation `2 × (RSSI + 100)`, clamped to 0–100.
+
+## Troubleshooting
+
+- **Names show as `(hidden)` for every network:** Location permission isn't granted. See "Build and run" above.
+- **After rebuilding, the permission prompt appears again:** the app is ad-hoc signed, so each rebuild looks like a new app to macOS. Allow it again (and you can remove old duplicate entries in Location Services).
+- **"Wi-Fi is turned off":** turn Wi-Fi on; scanning needs the radio, but you don't need to be connected to anything.
+- **Scans occasionally fail or return fewer networks:** macOS throttles very frequent scans. Use a 5 s interval or longer.
+- **Noise shows `—`:** some chipsets report noise only for the network you're connected to.
+
+## Project layout
+
+```
+build.sh                    builds the .app bundle and the CLI wrapper
+Resources/Info.plist        app metadata, including the Location usage text
+Sources/App.swift           entry point: window app, or CLI when given --cli/--json/--csv/--watch
+Sources/WiFiScanner.swift   CoreWLAN scanning and data model
+Sources/LocationAuthorizer.swift   Location Services permission handling
+Sources/ScannerModel.swift  auto-refresh and signal history for the UI
+Sources/ContentView.swift   SwiftUI window: table, connection header, detail graph
+Sources/CLI.swift           terminal output (table, JSON, CSV, watch)
+```
