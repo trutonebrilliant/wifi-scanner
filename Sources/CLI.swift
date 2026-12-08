@@ -89,7 +89,7 @@ enum CLI {
         let cols: [(String, Int, Bool)] = [   // title, width, right-aligned
             ("", 1, false), ("SSID", 28, false), ("BSSID", 17, false), ("RSSI", 8, true),
             ("QUAL", 5, true), ("NOISE", 8, true), ("SNR", 5, true), ("CH", 4, true),
-            ("BAND", 7, false), ("WIDTH", 7, false), ("SECURITY", 20, false),
+            ("BAND", 7, false), ("WIDTH", 7, false), ("CONGESTION", 12, false), ("SECURITY", 20, false),
         ]
         print(cols.map { pad($0.0, $0.1, $0.2) }.joined(separator: " "))
         print(cols.map { String(repeating: "-", count: $0.1) }.joined(separator: " "))
@@ -105,11 +105,31 @@ enum CLI {
                 "\(n.channel)",
                 n.band,
                 n.widthDisplay,
+                "\(n.congestion) \(n.congestionLabel)",
                 n.security,
             ]
             print(zip(cells, cols).map { pad($0, $1.1, $1.2) }.joined(separator: " "))
         }
-        print("\n* = connected network")
+        print("\n* = connected network.  CONGESTION: 0 = clear channel, 100 = crowded.")
+        printChannelSummary(nets)
+    }
+
+    private static func printChannelSummary(_ nets: [WiFiNetwork]) {
+        print("\nChannel congestion (higher = busier, ★ = quietest)")
+        for band in ["2.4 GHz", "5 GHz", "6 GHz"] where nets.contains(where: { $0.band == band }) {
+            let loads = Congestion.survey(nets, band: band)
+            let used = Set(nets.filter { $0.band == band }.map(\.channel))
+            let shown = loads.filter { band == "2.4 GHz" || used.contains($0.channel) || $0.recommended }
+            let cells = shown.map { "\($0.channel):\($0.score)\($0.recommended ? "★" : "")" }
+            print("  \(pad(band, 7, false))  " + cells.joined(separator: "  "))
+            if let best = loads.filter(\.recommended).min(by: { $0.score < $1.score }) {
+                var line = "           quietest: channel \(best.channel) (\(Congestion.label(best.score)))"
+                if let cur = nets.first(where: { $0.isCurrent && $0.band == band }) {
+                    line += ", you're on \(cur.channel) (\(cur.congestion) \(cur.congestionLabel))"
+                }
+                print(line)
+            }
+        }
     }
 
     private static func printJSON(_ nets: [WiFiNetwork]) {
@@ -122,14 +142,15 @@ enum CLI {
 
     private static func printCSV(_ nets: [WiFiNetwork], header: Bool) {
         if header {
-            print("timestamp,ssid,bssid,rssi_dbm,quality_pct,noise_dbm,snr_db,channel,band,width_mhz,security,connected")
+            print("timestamp,ssid,bssid,rssi_dbm,quality_pct,noise_dbm,snr_db,channel,band,width_mhz,congestion,overlapping,channel_utilization_pct,security,connected")
         }
         let ts = ISO8601DateFormatter().string(from: Date())
         for n in nets {
             let fields: [String] = [
                 ts, quote(n.ssid ?? ""), n.bssid ?? "", "\(n.rssi)", "\(n.quality)",
                 n.noise.map(String.init) ?? "", n.snr.map(String.init) ?? "",
-                "\(n.channel)", n.band, "\(n.channelWidthMHz)", quote(n.security), n.isCurrent ? "1" : "0",
+                "\(n.channel)", n.band, "\(n.channelWidthMHz)", "\(n.congestion)", "\(n.overlapping)",
+                n.channelUtilization.map(String.init) ?? "", quote(n.security), n.isCurrent ? "1" : "0",
             ]
             print(fields.joined(separator: ","))
         }

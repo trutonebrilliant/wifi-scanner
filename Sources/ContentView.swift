@@ -1,31 +1,49 @@
 import SwiftUI
 import AppKit
 
+final class ViewState: ObservableObject {
+    @Published var sortOrder = [KeyPathComparator(\WiFiNetwork.rssi, order: .reverse)]
+    @Published var selection: WiFiNetwork.ID?
+    @Published var search = ""
+    @Published var bandFilter = "All"
+    @Published var showChannels = true
+    @Published var chartBandOverride: String?
+}
+
 struct ContentView: View {
     @StateObject private var model = ScannerModel()
     @StateObject private var location = LocationAuthorizer()
 
-    @State private var sortOrder = [KeyPathComparator(\WiFiNetwork.rssi, order: .reverse)]
-    @State private var selection: WiFiNetwork.ID?
-    @State private var search = ""
-    @State private var bandFilter = "All"
+    // Window state lives in an ObservableObject rather than @State: on recent
+    // SDKs @State is a macro whose plugin ships only with full Xcode, so it
+    // fails to build with just the Command Line Tools.
+    @StateObject private var ui = ViewState()
 
     private let bands = ["All", "2.4 GHz", "5 GHz", "6 GHz"]
 
     private var rows: [WiFiNetwork] {
         model.networks
-            .filter { bandFilter == "All" || $0.band == bandFilter }
+            .filter { ui.bandFilter == "All" || $0.band == ui.bandFilter }
             .filter {
-                search.isEmpty
-                    || $0.ssidDisplay.localizedCaseInsensitiveContains(search)
-                    || $0.bssidDisplay.localizedCaseInsensitiveContains(search)
-                    || $0.security.localizedCaseInsensitiveContains(search)
+                ui.search.isEmpty
+                    || $0.ssidDisplay.localizedCaseInsensitiveContains(ui.search)
+                    || $0.bssidDisplay.localizedCaseInsensitiveContains(ui.search)
+                    || $0.security.localizedCaseInsensitiveContains(ui.search)
             }
-            .sorted(using: sortOrder)
+            .sorted(using: ui.sortOrder)
+    }
+
+    /// Band shown in the channel chart: the filtered band, else the band of
+    /// the selected or connected network.
+    private var chartBand: String {
+        if ui.bandFilter != "All" { return ui.bandFilter }
+        if let b = selected?.band, b != "?" { return b }
+        if let b = model.connection?.band, b != "?" { return b }
+        return "2.4 GHz"
     }
 
     private var selected: WiFiNetwork? {
-        guard let selection else { return nil }
+        guard let selection = ui.selection else { return nil }
         return model.networks.first { $0.id == selection }
     }
 
@@ -38,6 +56,10 @@ struct ContentView: View {
             ConnectionHeader(info: model.connection)
             Divider()
             table
+            if ui.showChannels {
+                Divider()
+                ChannelPanel(networks: model.networks, preferredBand: chartBand, ui: ui)
+            }
             if let net = selected {
                 Divider()
                 DetailPanel(network: net, history: model.history[net.id] ?? [])
@@ -45,7 +67,7 @@ struct ContentView: View {
             Divider()
             statusBar
         }
-        .searchable(text: $search, prompt: "Filter by name, BSSID or security")
+        .searchable(text: $ui.search, prompt: "Filter by name, BSSID or security")
         .toolbar { toolbar }
         .onAppear {
             location.requestIfNeeded()
@@ -59,7 +81,7 @@ struct ContentView: View {
     // MARK: - Table
 
     private var table: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(rows, selection: $ui.selection, sortOrder: $ui.sortOrder) {
             TableColumn("Network (SSID)", value: \.ssidDisplay) { n in
                 HStack(spacing: 6) {
                     if n.isCurrent {
@@ -109,6 +131,12 @@ struct ContentView: View {
             }
             .width(min: 55, ideal: 65)
 
+            TableColumn("Congestion", value: \.congestion) { n in
+                CongestionBadge(score: n.congestion)
+                    .help("\(n.overlapping) other access point(s) overlap this channel")
+            }
+            .width(min: 100, ideal: 115)
+
             TableColumn("Security", value: \.security) { n in
                 HStack(spacing: 4) {
                     Image(systemName: n.security == "Open" ? "lock.open" : "lock.fill")
@@ -125,7 +153,12 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup {
-            Picker("Band", selection: $bandFilter) {
+            Toggle(isOn: $ui.showChannels) {
+                Label("Channels", systemImage: "chart.bar.xaxis")
+            }
+            .help("Show how busy each channel is")
+
+            Picker("Band", selection: $ui.bandFilter) {
                 ForEach(bands, id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
@@ -225,6 +258,113 @@ struct SignalCell: View {
     }
 }
 
+func congestionColor(_ score: Int) -> Color {
+    switch score {
+    case ..<20: return .green
+    case ..<40: return Color(red: 0.55, green: 0.78, blue: 0.2)
+    case ..<60: return .yellow
+    case ..<80: return .orange
+    default: return .red
+    }
+}
+
+struct CongestionBadge: View {
+    let score: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("\(score)")
+                .monospacedDigit()
+                .font(.callout.weight(.semibold))
+                .frame(width: 30)
+                .padding(.vertical, 1)
+                .background(congestionColor(score).opacity(0.3), in: RoundedRectangle(cornerRadius: 4))
+            Text(Congestion.label(score))
+        }
+    }
+}
+
+/// Bar chart of how busy every channel in one band is, with the quietest
+/// channels marked.
+struct ChannelPanel: View {
+    let networks: [WiFiNetwork]
+    let preferredBand: String
+
+    @ObservedObject var ui: ViewState
+
+    private var band: String { ui.chartBandOverride ?? preferredBand }
+
+    var body: some View {
+        let loads = Congestion.survey(networks, band: band)
+        let best = loads.filter(\.recommended).min { $0.score < $1.score }
+        let current = networks.first(where: \.isCurrent)
+
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Channel congestion").font(.headline)
+                Picker("", selection: Binding(get: { band }, set: { ui.chartBandOverride = $0 })) {
+                    Text("2.4 GHz").tag("2.4 GHz")
+                    Text("5 GHz").tag("5 GHz")
+                    Text("6 GHz").tag("6 GHz")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 220)
+                Spacer()
+                if let best {
+                    Text("Quietest: channel \(best.channel) (\(best.score), \(Congestion.label(best.score)))")
+                        .font(.callout)
+                }
+                if let current, current.band == band {
+                    Text("· You're on \(current.channel) (\(current.congestion), \(current.congestionLabel))")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack(alignment: .bottom, spacing: 3) {
+                ForEach(loads) { load in
+                    ChannelBar(load: load, isCurrent: current?.band == band && current?.channel == load.channel)
+                }
+            }
+            .frame(height: 96)
+            if band == "2.4 GHz" {
+                Text("On 2.4 GHz only channels 1, 6 and 11 don't overlap each other, so only those are recommended.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(12)
+        .onChange(of: preferredBand) { _ in ui.chartBandOverride = nil }
+    }
+}
+
+struct ChannelBar: View {
+    let load: ChannelLoad
+    let isCurrent: Bool
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text(load.recommended ? "★" : " ")
+                .font(.system(size: 9))
+                .foregroundStyle(.green)
+            GeometryReader { geo in
+                VStack {
+                    Spacer(minLength: 0)
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(congestionColor(load.score))
+                        .frame(height: max(2, geo.size.height * CGFloat(load.score) / 100))
+                }
+            }
+            Text("\(load.channel)")
+                .font(.system(size: 9, weight: isCurrent ? .bold : .regular))
+                .monospacedDigit()
+                .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+        }
+        .frame(maxWidth: 36)
+        .help("Channel \(load.channel): \(load.score) (\(Congestion.label(load.score))), \(load.networkCount) access point(s) overlapping")
+    }
+}
+
 struct LocationBanner: View {
     @ObservedObject var location: LocationAuthorizer
 
@@ -302,6 +442,8 @@ struct DetailPanel: View {
                 row("Signal", "\(network.rssi) dBm · \(network.quality)% · \(network.signalRating)")
                 row("Noise / SNR", "\(network.noiseDisplay) / \(network.snrDisplay)")
                 row("Channel", "\(network.channel) (\(network.band), \(network.widthDisplay))")
+                row("Congestion", "\(network.congestion) · \(network.congestionLabel) · \(network.overlapping) overlapping")
+                row("Measured load", network.utilizationDisplay)
                 row("Security", network.security)
                 row("Country", network.countryCode ?? "—")
                 row("Beacon interval", "\(network.beaconIntervalTU) TU")
@@ -325,7 +467,7 @@ struct DetailPanel: View {
             }
         }
         .padding(12)
-        .frame(height: 170)
+        .frame(height: 200)
     }
 
     private func row(_ label: String, _ value: String) -> some View {

@@ -14,6 +14,7 @@ A small native macOS app (plus a command-line mode) that scans every Wi-Fi acces
 | Channel / Band / Width | e.g. channel 36, 5 GHz, 80 MHz |
 | Security | Open, WEP, WPA/WPA2/WPA3 Personal or Enterprise |
 | Country, beacon interval | Shown in the detail panel |
+| Congestion | 0–100 score for how busy that network's channel is (see below) |
 
 The app refreshes automatically (every 3, 5, 10 or 30 s), marks the network you're connected to, lets you sort by any column, filter by band or by name, and shows a live signal-strength graph for whichever access point you select. The header shows your current connection: signal, noise, SNR, transmit rate, channel and Wi-Fi generation (Wi-Fi 4/5/6/7).
 
@@ -85,6 +86,24 @@ sudo ln -sf "$PWD/build/wifiscan" /usr/local/bin/wifiscan
 
 Quality % is the common approximation `2 × (RSSI + 100)`, clamped to 0–100.
 
+## Channel congestion
+
+Every network gets a **congestion score** from 0 (clear) to 100 (crowded) for the channel it's on:
+
+| Score | Label |
+|---|---|
+| 0–19 | Clear |
+| 20–39 | Light |
+| 40–59 | Moderate |
+| 60–79 | Busy |
+| 80–100 | Crowded |
+
+How it's worked out: macOS doesn't let apps measure real airtime, so the score is based on what a scan can see. Every other access point whose channel overlaps this one adds to the score, weighted by how loudly it's heard (a neighbour at -50 dBm counts fully, one at -95 dBm barely counts) and by how much of the channel it overlaps. Roughly, one strong neighbour on the same channel gives about 33, two about 55, and four about 80. Several networks broadcast by the same router (for example a main and a guest network) don't count against each other. On 2.4 GHz, channels closer than 5 apart overlap, which is why only 1, 6 and 11 are truly separate.
+
+Some routers (many mesh systems, ISP boxes and office access points) broadcast their own measured channel load. When one does, that measurement is blended into its score and shown in the detail panel as **Measured load**, along with its number of connected clients.
+
+The **Channels** panel (toggle it in the toolbar) charts every channel in a band and marks the quietest ones with ★. It's useful for choosing a channel in your router's settings. The terminal mode prints the same summary under the table, and `--json`/`--csv` include `congestion`, `overlapping` and `channel_utilization_pct`.
+
 ## Troubleshooting
 
 - **Names show as `(hidden)` for every network:** Location permission isn't granted. See "Build and run" above.
@@ -100,6 +119,7 @@ build.sh                    builds the .app bundle and the CLI wrapper
 Resources/Info.plist        app metadata, including the Location usage text
 Sources/App.swift           entry point: window app, or CLI when given --cli/--json/--csv/--watch
 Sources/WiFiScanner.swift   CoreWLAN scanning and data model
+Sources/Congestion.swift    channel congestion scoring and channel survey
 Sources/LocationAuthorizer.swift   Location Services permission handling
 Sources/ScannerModel.swift  auto-refresh and signal history for the UI
 Sources/ContentView.swift   SwiftUI window: table, connection header, detail graph
