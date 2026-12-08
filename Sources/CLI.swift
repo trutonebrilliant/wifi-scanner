@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 
 enum CLI {
     static let usage = """
@@ -21,6 +22,12 @@ enum CLI {
             print(usage)
             exit(0)
         }
+        // When build/wifiscan launches us through `open`, macOS treats this as
+        // an app that is starting up and gives it a Dock tile that never
+        // finishes launching, which can stall the Dock (and window
+        // maximizing). Declare ourselves a background-only process instead.
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
         let json = args.contains("--json")
         let csv = args.contains("--csv")
         var watch: Double?

@@ -26,12 +26,9 @@ cp Resources/Info.plist "$APP/Contents/Info.plist"
 echo "==> Signing (ad-hoc, for this Mac only)"
 codesign --force --sign - "$APP"
 
-# The CLI must run from inside the .app so macOS applies the app's
-# Location Services permission to it.
-cat > build/wifiscan <<WRAP
-#!/bin/sh
-exec "$(pwd)/$APP/Contents/MacOS/WiFiScanner" --cli "\$@"
-WRAP
+# Terminal launcher: runs the CLI through the app so it gets the app's
+# Location Services permission (see Resources/wifiscan.sh).
+cp Resources/wifiscan.sh build/wifiscan
 chmod +x build/wifiscan
 
 echo

@@ -68,7 +68,7 @@ Connected: HomeNet  -48 dBm  noise -92 dBm  tx 866 Mbps  ch 36 5 GHz 80 MHz  802
   ...
 ```
 
-Run the CLI through the wrapper (or the binary inside `WiFiScanner.app/Contents/MacOS/`), not a copy of the binary somewhere else, so macOS applies the app's Location permission to it. The easiest way to grant that permission is to open the app once and click Allow; the CLI then shows names too. To use `wifiscan` from anywhere, symlink it:
+Run the CLI through `build/wifiscan`, not by calling the binary directly. macOS treats anything started from Terminal as Terminal itself, which can't get Location permission, so the wrapper launches the tool through the app instead and the app's permission applies. Grant it by opening the app once and clicking Allow. To use `wifiscan` from anywhere, symlink it:
 
 ```sh
 sudo ln -sf "$PWD/build/wifiscan" /usr/local/bin/wifiscan
