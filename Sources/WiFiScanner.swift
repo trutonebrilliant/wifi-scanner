@@ -112,7 +112,12 @@ enum WiFiScanner {
             let id = net.bssid?.lowercased()
                 ?? "\(net.ssid ?? "hidden")|\(channel)|\(band)|\(index)"
 
-            let bssLoad = Congestion.bssLoad(from: net.ieData)
+            // Raw beacon data (CWNetwork.informationElementData), read by key
+            // so the build works whatever name the SDK exposes it under.
+            let ieData = net.responds(to: NSSelectorFromString("informationElementData"))
+                ? net.value(forKey: "informationElementData") as? Data
+                : nil
+            let bssLoad = Congestion.bssLoad(from: ieData)
 
             return WiFiNetwork(
                 id: id,
