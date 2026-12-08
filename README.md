@@ -1,6 +1,6 @@
 # Wi-Fi Scanner for macOS
 
-![Preview of the app window (mockup with sample data)](docs/preview.png)
+![Wi-Fi Scanner running on macOS, showing the network table, channel congestion chart and signal history](docs/screenshot.png)
 
 A small native macOS app (plus a command-line mode) that scans every Wi-Fi access point in range and shows, for each one:
 
