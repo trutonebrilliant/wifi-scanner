@@ -25,7 +25,7 @@ struct WiFiScannerApp: App {
     var body: some Scene {
         WindowGroup("Wi-Fi Scanner") {
             ContentView()
-                .frame(minWidth: 980, minHeight: 520)
+                .frame(minWidth: 1000, minHeight: 680)
         }
     }
 }

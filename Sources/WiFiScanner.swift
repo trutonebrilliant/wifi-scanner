@@ -17,6 +17,10 @@ struct WiFiNetwork: Identifiable, Hashable, Codable {
     let countryCode: String?
     let beaconIntervalTU: Int
     let isCurrent: Bool
+    var stationCount: Int? = nil        // clients connected, if the AP reports it
+    var channelUtilization: Int? = nil  // % airtime busy, if the AP reports it
+    var congestion: Int = 0             // 0...100, higher = busier channel
+    var overlapping: Int = 0            // other APs sharing this spectrum
 
     // Non-optional keys so the table can sort on them.
     var ssidDisplay: String { (ssid?.isEmpty == false) ? ssid! : "(hidden)" }
@@ -26,6 +30,11 @@ struct WiFiNetwork: Identifiable, Hashable, Codable {
     var noiseDisplay: String { noise.map { "\($0) dBm" } ?? "—" }
     var snrDisplay: String { snr.map { "\($0) dB" } ?? "—" }
     var widthDisplay: String { channelWidthMHz > 0 ? "\(channelWidthMHz) MHz" : "—" }
+    var congestionLabel: String { Congestion.label(congestion) }
+    var utilizationDisplay: String {
+        guard let u = channelUtilization else { return "not reported" }
+        return "\(u)%" + (stationCount.map { " · \($0) clients" } ?? "")
+    }
 
     /// Rough human rating of the signal.
     var signalRating: String {
@@ -83,7 +92,7 @@ enum WiFiScanner {
         let currentSSID = iface.ssid()
         let currentChannel = iface.wlanChannel()?.channelNumber
 
-        return found.enumerated().map { index, net in
+        let list: [WiFiNetwork] = found.enumerated().map { index, net in
             let channel = net.wlanChannel?.channelNumber ?? 0
             let isCurrent: Bool
             if let a = net.bssid, let b = currentBSSID {
@@ -103,6 +112,8 @@ enum WiFiScanner {
             let id = net.bssid?.lowercased()
                 ?? "\(net.ssid ?? "hidden")|\(channel)|\(band)|\(index)"
 
+            let bssLoad = Congestion.bssLoad(from: net.ieData)
+
             return WiFiNetwork(
                 id: id,
                 ssid: net.ssid,
@@ -117,10 +128,12 @@ enum WiFiScanner {
                 security: securityName(net),
                 countryCode: net.countryCode,
                 beaconIntervalTU: net.beaconInterval,
-                isCurrent: isCurrent
+                isCurrent: isCurrent,
+                stationCount: bssLoad?.stations,
+                channelUtilization: bssLoad?.utilization
             )
         }
-        .sorted { $0.rssi > $1.rssi }
+        return Congestion.annotate(list).sorted { $0.rssi > $1.rssi }
     }
 
     static func currentConnection() -> ConnectionInfo? {
