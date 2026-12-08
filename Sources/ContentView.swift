@@ -1,41 +1,49 @@
 import SwiftUI
 import AppKit
 
+final class ViewState: ObservableObject {
+    @Published var sortOrder = [KeyPathComparator(\WiFiNetwork.rssi, order: .reverse)]
+    @Published var selection: WiFiNetwork.ID?
+    @Published var search = ""
+    @Published var bandFilter = "All"
+    @Published var showChannels = true
+    @Published var chartBandOverride: String?
+}
+
 struct ContentView: View {
     @StateObject private var model = ScannerModel()
     @StateObject private var location = LocationAuthorizer()
 
-    @State private var sortOrder = [KeyPathComparator(\WiFiNetwork.rssi, order: .reverse)]
-    @State private var selection: WiFiNetwork.ID?
-    @State private var search = ""
-    @State private var bandFilter = "All"
-    @State private var showChannels = true
+    // Window state lives in an ObservableObject rather than @State: on recent
+    // SDKs @State is a macro whose plugin ships only with full Xcode, so it
+    // fails to build with just the Command Line Tools.
+    @StateObject private var ui = ViewState()
 
     private let bands = ["All", "2.4 GHz", "5 GHz", "6 GHz"]
 
     private var rows: [WiFiNetwork] {
         model.networks
-            .filter { bandFilter == "All" || $0.band == bandFilter }
+            .filter { ui.bandFilter == "All" || $0.band == ui.bandFilter }
             .filter {
-                search.isEmpty
-                    || $0.ssidDisplay.localizedCaseInsensitiveContains(search)
-                    || $0.bssidDisplay.localizedCaseInsensitiveContains(search)
-                    || $0.security.localizedCaseInsensitiveContains(search)
+                ui.search.isEmpty
+                    || $0.ssidDisplay.localizedCaseInsensitiveContains(ui.search)
+                    || $0.bssidDisplay.localizedCaseInsensitiveContains(ui.search)
+                    || $0.security.localizedCaseInsensitiveContains(ui.search)
             }
-            .sorted(using: sortOrder)
+            .sorted(using: ui.sortOrder)
     }
 
     /// Band shown in the channel chart: the filtered band, else the band of
     /// the selected or connected network.
     private var chartBand: String {
-        if bandFilter != "All" { return bandFilter }
+        if ui.bandFilter != "All" { return ui.bandFilter }
         if let b = selected?.band, b != "?" { return b }
         if let b = model.connection?.band, b != "?" { return b }
         return "2.4 GHz"
     }
 
     private var selected: WiFiNetwork? {
-        guard let selection else { return nil }
+        guard let selection = ui.selection else { return nil }
         return model.networks.first { $0.id == selection }
     }
 
@@ -48,9 +56,9 @@ struct ContentView: View {
             ConnectionHeader(info: model.connection)
             Divider()
             table
-            if showChannels {
+            if ui.showChannels {
                 Divider()
-                ChannelPanel(networks: model.networks, preferredBand: chartBand)
+                ChannelPanel(networks: model.networks, preferredBand: chartBand, ui: ui)
             }
             if let net = selected {
                 Divider()
@@ -59,7 +67,7 @@ struct ContentView: View {
             Divider()
             statusBar
         }
-        .searchable(text: $search, prompt: "Filter by name, BSSID or security")
+        .searchable(text: $ui.search, prompt: "Filter by name, BSSID or security")
         .toolbar { toolbar }
         .onAppear {
             location.requestIfNeeded()
@@ -73,7 +81,7 @@ struct ContentView: View {
     // MARK: - Table
 
     private var table: some View {
-        Table(rows, selection: $selection, sortOrder: $sortOrder) {
+        Table(rows, selection: $ui.selection, sortOrder: $ui.sortOrder) {
             TableColumn("Network (SSID)", value: \.ssidDisplay) { n in
                 HStack(spacing: 6) {
                     if n.isCurrent {
@@ -145,12 +153,12 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup {
-            Toggle(isOn: $showChannels) {
+            Toggle(isOn: $ui.showChannels) {
                 Label("Channels", systemImage: "chart.bar.xaxis")
             }
             .help("Show how busy each channel is")
 
-            Picker("Band", selection: $bandFilter) {
+            Picker("Band", selection: $ui.bandFilter) {
                 ForEach(bands, id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
@@ -282,9 +290,9 @@ struct ChannelPanel: View {
     let networks: [WiFiNetwork]
     let preferredBand: String
 
-    @State private var override: String?
+    @ObservedObject var ui: ViewState
 
-    private var band: String { override ?? preferredBand }
+    private var band: String { ui.chartBandOverride ?? preferredBand }
 
     var body: some View {
         let loads = Congestion.survey(networks, band: band)
@@ -294,7 +302,7 @@ struct ChannelPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Channel congestion").font(.headline)
-                Picker("", selection: Binding(get: { band }, set: { override = $0 })) {
+                Picker("", selection: Binding(get: { band }, set: { ui.chartBandOverride = $0 })) {
                     Text("2.4 GHz").tag("2.4 GHz")
                     Text("5 GHz").tag("5 GHz")
                     Text("6 GHz").tag("6 GHz")
@@ -326,7 +334,7 @@ struct ChannelPanel: View {
             }
         }
         .padding(12)
-        .onChange(of: preferredBand) { _ in override = nil }
+        .onChange(of: preferredBand) { _ in ui.chartBandOverride = nil }
     }
 }
 
