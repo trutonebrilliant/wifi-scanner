@@ -138,7 +138,13 @@ enum WiFiScanner {
                 channelUtilization: bssLoad?.utilization
             )
         }
-        return Congestion.annotate(list).sorted { $0.rssi > $1.rssi }
+        // A scan can report the same access point more than once (common for
+        // hidden networks). Keep one entry per BSSID, the strongest.
+        var unique: [String: WiFiNetwork] = [:]
+        for n in list where n.rssi > (unique[n.id]?.rssi ?? Int.min) {
+            unique[n.id] = n
+        }
+        return Congestion.annotate(Array(unique.values)).sorted { $0.rssi > $1.rssi }
     }
 
     static func currentConnection() -> ConnectionInfo? {
